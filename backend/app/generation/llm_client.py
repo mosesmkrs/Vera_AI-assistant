@@ -8,8 +8,11 @@ import httpx
 
 from app.config import settings
 from app.generation.prompt import (
+    CLARIFICATION_PROMPT,
+    RESOLVE_CLARIFICATION_PROMPT,
     SUPPORT_VERIFICATION_PROMPT,
     SYSTEM_PROMPT,
+    build_clarification_prompt,
     build_user_prompt,
     build_verification_prompt,
 )
@@ -26,6 +29,70 @@ class LLMError(RuntimeError):
 class AnswerSupport:
     supported: bool
     support_score: float
+
+
+@dataclass(frozen=True)
+class ClarificationAssessment:
+    needs_clarification: bool
+    clarification_question: str | None
+    resolved_question: str | None
+
+
+async def clarify_student_question(
+    transcript: str,
+    *,
+    chunks: tuple[ScoredChunk, ...] = (),
+    allow_follow_up: bool = True,
+    client_factory: Callable[..., httpx.AsyncClient] = httpx.AsyncClient,
+) -> ClarificationAssessment:
+    """Decide whether the student needs to provide an essential missing detail."""
+    provider = settings.llm_provider.strip().casefold()
+    raw = await _complete(
+        provider,
+        CLARIFICATION_PROMPT if allow_follow_up else RESOLVE_CLARIFICATION_PROMPT,
+        build_clarification_prompt(transcript, chunks),
+        client_factory=client_factory,
+    )
+    try:
+        result = json.loads(raw)
+        needs_clarification = result["needs_clarification"]
+        follow_up = result["clarification_question"]
+        resolved_question = result["resolved_question"]
+        if not isinstance(needs_clarification, bool):
+            raise TypeError("invalid clarification decision")
+        if needs_clarification:
+            if not allow_follow_up:
+                if isinstance(resolved_question, str) and resolved_question.strip():
+                    return ClarificationAssessment(False, None, resolved_question.strip())
+                return ClarificationAssessment(
+                    False,
+                    None,
+                    _best_effort_resolved_question(transcript),
+                )
+            if not isinstance(follow_up, str) or not follow_up.strip():
+                raise ValueError("missing clarification question")
+            if resolved_question is not None:
+                raise ValueError("resolved question must be null while clarifying")
+            return ClarificationAssessment(True, follow_up.strip(), None)
+        if not isinstance(resolved_question, str) or not resolved_question.strip():
+            raise ValueError("missing resolved question")
+        if follow_up is not None:
+            raise ValueError("clarification question must be null when request is clear")
+        return ClarificationAssessment(False, None, resolved_question.strip())
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("LLM provider %s returned an invalid clarification assessment", provider)
+        raise LLMError("The language model returned an invalid clarification assessment") from exc
+
+
+def _best_effort_resolved_question(transcript: str) -> str:
+    student_messages = [
+        line.removeprefix("Student: ").strip()
+        for line in transcript.splitlines()
+        if line.startswith("Student: ") and line.removeprefix("Student: ").strip()
+    ]
+    if len(student_messages) < 2:
+        return student_messages[0] if student_messages else transcript.strip()
+    return f"{student_messages[0]} Additional detail: {student_messages[-1]}"
 
 
 async def generate_answer(

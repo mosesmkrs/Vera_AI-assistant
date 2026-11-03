@@ -225,3 +225,31 @@ class QuestionLog(Base):
         back_populates="resolved_questions", foreign_keys=[answer_document_id]
     )
 
+
+class StudentConversation(Base):
+    __tablename__ = "student_conversations"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('awaiting_clarification', 'awaiting_question_confirmation', 'awaiting_final_question', 'complete')",
+            name="ck_student_conversations_state",
+        ),
+        Index("ix_student_conversations_state_updated", "state", "updated_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    original_question: Mapped[str] = mapped_column(Text, nullable=False)
+    resolved_question: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(String(40), nullable=False)
+    clarification_turns: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    student_contact: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    evidence_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    escalation_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    retrieval_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+

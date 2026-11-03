@@ -40,6 +40,7 @@ class AnswerResult:
     confidence_score: float
     confidence_status: str
     citations: tuple[Citation, ...]
+    retrieval_confidence: float
 
 
 async def answer_question(
@@ -52,30 +53,39 @@ async def answer_question(
     validator: Validator = validate_evidence,
     generator: Generator = generate_answer,
     verifier: Verifier = verify_answer_support,
+    defer_escalation: bool = False,
+    evidence_assessment: EvidenceAssessment | None = None,
 ) -> AnswerResult:
     normalized_question = question.strip()
-    candidates = await retriever(session, normalized_question, top_k)
-    assessment = await validator(session, candidates, question=normalized_question)
+    assessment = evidence_assessment or await assess_question(
+        session,
+        normalized_question,
+        top_k=top_k,
+        retriever=retriever,
+        validator=validator,
+    )
     citations = tuple(_citation(index, chunk) for index, chunk in enumerate(assessment.chunks, 1))
 
     if not assessment.can_answer:
         answer = _abstention_message(assessment.evidence_status)
-        await _record_question(
-            session,
-            normalized_question,
-            student_contact,
-            assessment,
-            answer=None,
-            answer_confidence=0.0,
-        )
+        if not defer_escalation:
+            await _record_question(
+                session,
+                normalized_question,
+                student_contact,
+                assessment,
+                answer=None,
+                answer_confidence=0.0,
+            )
         return AnswerResult(
             answer=answer,
             evidence_status=assessment.evidence_status,
             escalation_reason=assessment.escalation_reason,
-            escalated=True,
+            escalated=not defer_escalation,
             confidence_score=0.0,
             confidence_status="low",
             citations=citations,
+            retrieval_confidence=assessment.retrieval_score,
         )
 
     # Retrieval is only a candidate gate. The generated answer must also pass
@@ -96,22 +106,24 @@ async def answer_question(
             escalation_reason="no_evidence",
         )
         answer = _abstention_message("insufficient")
-        await _record_question(
-            session,
-            normalized_question,
-            student_contact,
-            failed_assessment,
-            answer=None,
-            answer_confidence=0.0,
-        )
+        if not defer_escalation:
+            await _record_question(
+                session,
+                normalized_question,
+                student_contact,
+                failed_assessment,
+                answer=None,
+                answer_confidence=0.0,
+            )
         return AnswerResult(
             answer=answer,
             evidence_status="insufficient",
             escalation_reason="no_evidence",
-            escalated=True,
+            escalated=not defer_escalation,
             confidence_score=0.0,
             confidence_status="low",
             citations=(),
+            retrieval_confidence=assessment.retrieval_score,
         )
 
     await _record_question(
@@ -136,7 +148,22 @@ async def answer_question(
         confidence_score=support.support_score,
         confidence_status=confidence_status,
         citations=citations,
+        retrieval_confidence=assessment.retrieval_score,
     )
+
+
+async def assess_question(
+    session: AsyncSession,
+    question: str,
+    *,
+    top_k: int = 5,
+    retriever: Retriever = hybrid_search,
+    validator: Validator = validate_evidence,
+) -> EvidenceAssessment:
+    """Retrieve and validate evidence so callers can make evidence-aware decisions."""
+    normalized_question = question.strip()
+    candidates = await retriever(session, normalized_question, top_k)
+    return await validator(session, candidates, question=normalized_question)
 
 
 def _citation(index: int, chunk: ScoredChunk) -> Citation:

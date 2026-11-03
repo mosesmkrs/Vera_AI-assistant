@@ -1,0 +1,37 @@
+"""Treat a corrected question after rejection as final.
+
+Revision ID: 0008_final_restatement
+Revises: 0007_question_confirmation_state
+Create Date: 2026-11-03
+"""
+from collections.abc import Sequence
+
+from alembic import op
+
+revision: str = "0008_final_restatement"
+down_revision: str | None = "0007_question_confirmation_state"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.drop_constraint(
+        "ck_student_conversations_state", "student_conversations", type_="check"
+    )
+    op.create_check_constraint(
+        "ck_student_conversations_state",
+        "student_conversations",
+        "state IN ('awaiting_clarification', 'awaiting_question_confirmation', "
+        "'awaiting_final_question', 'complete')",
+    )
+
+
+def downgrade() -> None:
+    op.drop_constraint(
+        "ck_student_conversations_state", "student_conversations", type_="check"
+    )
+    op.create_check_constraint(
+        "ck_student_conversations_state",
+        "student_conversations",
+        "state IN ('awaiting_clarification', 'awaiting_question_confirmation', 'complete')",
+    )

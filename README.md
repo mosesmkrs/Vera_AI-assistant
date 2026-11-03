@@ -36,14 +36,45 @@ The database foundation includes:
 - `documents` for source metadata, approval state, expiry, and supersession history
 - `document_chunks` for document passages and their vector embeddings
 - `questions_log` for questions, evidence status, escalation details, answers, and notification state
+- `student_conversations` for clarification turns and pending reconstructed-question confirmation
+
+### Student clarification and question confirmation
+
+`POST /ask` searches approved source passages before deciding whether to ask for clarification. When the excerpts support a general answer, Vera answers directly. It asks at most one targeted follow-up only when retrieved approved sources show materially different cases and a missing detail determines which one applies. If no relevant evidence is retrieved, Vera does not invent a clarification and follows the direct insufficient-evidence escalation path. A clarification response includes a reminder to add relevant context and be specific, plus a `conversation_id` and `next_step: "clarify"`. After the student replies, Vera forms a standalone question and searches without asking another clarification. If the question is still unsupported, Vera shows the reconstructed wording and asks whether that is what the student meant. `question_confirmation: "yes"` sends that wording to staff; `"no"` asks the student to restate or correct the question. That restatement is treated as a final request, searched on its own, and answered or escalated directly without another confirmation. This confirmation checks Vera's understanding; it is not permission to share a question. Responses include `next_step` (`answer`, `clarify`, `confirm_question`, or `complete`). A clarification response uses `evidence_status: "not_checked"` because no final answer assessment has been completed yet; the retrieved excerpts are used to decide whether a follow-up is useful. The optional `student_contact` is retained with the conversation and attached to a staff escalation for the later notification workflow. Because clarification assessment uses the configured LLM, set `LLM_API_KEY`, `LLM_PROVIDER` (`openai` or `anthropic`), and `LLM_MODEL` before using `/ask`.
+
+Example clarification turn:
+
+```powershell
+$first = Invoke-RestMethod -Method Post -Uri http://localhost:8000/ask `
+  -ContentType 'application/json' `
+  -Body '{"question":"What is the cost?"}'
+
+# If next_step is "clarify", reuse the returned conversation_id:
+$second = Invoke-RestMethod -Method Post -Uri http://localhost:8000/ask `
+  -ContentType 'application/json' `
+  -Body (@{
+    conversation_id = $first.conversation_id
+    question = 'Parking costs'
+  } | ConvertTo-Json)
+
+# If next_step is "confirm_question", confirm the reconstructed wording:
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/ask `
+  -ContentType 'application/json' `
+  -Body (@{
+    conversation_id = $second.conversation_id
+    question_confirmation = 'yes'
+  } | ConvertTo-Json)
+```
+
+Apply the conversation table migration with `alembic -c backend/alembic.ini upgrade head` before restarting the API.
 
 The ingestion module accepts PDF and UTF-8 `.txt` files or typed text. Pending documents retain extracted/source text for review. Calling the shared indexing function requires an active document with approval metadata; successful indexing writes linked chunks and embeddings, then clears the pending text. PDF uploads are text-extracted only; scanned-image OCR and object-storage upload are not implemented yet.
 
 The retrieval module exposes keyword search using PostgreSQL full-text search, embedding search using pgvector cosine similarity, and hybrid search using Reciprocal Rank Fusion. All three return ranked chunks with document citation metadata and filter out inactive, not-yet-effective, and expired documents. The Stage 6 `/ask` endpoint calls hybrid search before evidence validation.
 
-The evidence validation module rechecks each retrieved chunk against its stored document, including approval status and effective/expiry dates. It estimates a retrieval confidence score, marks low-confidence results as insufficient, and flags the two highest-ranked results from different authority offices as conflicting unless their documents are linked by supersession. The confidence score is a retrieval heuristic, not a guarantee that the answer is factually correct; its threshold is configurable and should be calibrated against real questions and reviewed sources. The `/ask` pipeline uses the assessment to decide whether to generate an answer or log and escalate the question.
+The evidence validation module rechecks each retrieved chunk against its stored document, including approval status and effective/expiry dates. It estimates retrieval confidence, marks weak evidence as insufficient, and checks for relevant conflicts between authority offices. The `/ask` API uses this assessment to answer, escalate clear unsupported questions directly, or confirm a reconstructed question after clarification.
 
-`POST /ask` runs hybrid retrieval followed by evidence validation. When evidence is sufficient, Vera calls the configured LLM at temperature zero and returns its answer, confidence status, and source excerpts as citations. When evidence is missing, weak, or conflicting, Vera abstains, records the question in `questions_log`, and marks it escalated without calling the LLM. The optional `student_contact` is stored only on that question-log row for the later notification workflow. The default OpenAI model is `gpt-6-luna`; the client sets its reasoning effort to `none` so temperature zero remains supported. Set `LLM_API_KEY`, `LLM_PROVIDER` (`openai` or `anthropic`), and `LLM_MODEL` before asking questions that have sufficient evidence; the missing-evidence path does not require an LLM key.
+
 
 For a quick local answer-path check, a helper seeds one clearly labeled approved test document into the configured database. It uses the configured embedding model and removes the test document, chunks, test admin (when unused), and any answer logs linked to that document when you run `cleanup`:
 
