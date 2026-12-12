@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -101,6 +101,10 @@ async def run(files: list[Path], queries: list[str], authority: str, top_k: int)
                 document.status = "active"
                 document.approved_by = admin.id
                 document.approved_at = datetime.now(UTC)
+                document.review_due_date = date.today() + timedelta(days=365)
+                document.review_interval_days = 365
+                document.last_reviewed_at = document.approved_at
+                document.last_reviewed_by = admin.id
                 await ingest_approved_document(session, document.id)
 
             await session.commit()

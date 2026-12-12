@@ -210,6 +210,7 @@ def _document(
         source_type="manual",
         effective_date=effective_date,
         expiry_date=expiry_date,
+        review_due_date=date(9999, 12, 31),
         status="active",
         authored_by=admin_id,
         approved_by=admin_id,

@@ -38,6 +38,14 @@ The database foundation includes:
 - `questions_log` for questions, evidence status, escalation details, answers, and notification state
 - `student_conversations` for clarification turns and pending reconstructed-question confirmation
 
+### Document freshness reviews
+
+Expiry and review are separate controls. `expiry_date` is the date content stops being valid. `review_due_date` is when an administrator must verify that active content remains current. Newly published material defaults to a 365-day review interval; staff answers default to 90 days. These defaults are controlled by `DOCUMENT_REVIEW_INTERVAL_DAYS` and `STAFF_ANSWER_REVIEW_INTERVAL_DAYS`. The initial migration backfills existing active documents with the same intervals. Documents past their review date are excluded from retrieval until an administrator confirms them or withdraws them.
+
+Admins can see items due within 30 days (including overdue items) at `GET /admin/content/review-due?within_days=30`. Use `POST /admin/content/{document_id}/review` with `{"decision":"confirm"}` to confirm an item and schedule the next review, or `{"decision":"withdraw"}` to remove it from retrieval. The confirmation can include `review_interval_days` (1–3650) or an explicit future `review_due_date`. If the content has changed, submit a new document and supersede the old one instead of confirming unchanged content.
+
+Review reminders go to the document author. Run `python backend/scripts/send_document_review_reminders.py --dry-run` to preview, or run without `--dry-run` to send reminders for active items due within `DOCUMENT_REVIEW_REMINDER_DAYS` (default 30). The command sends a reminder once and repeats it every `DOCUMENT_REVIEW_REMINDER_REPEAT_DAYS` (default 7) until an admin reviews or withdraws the document. Schedule it daily with Windows Task Scheduler or cron; the API does not run a background scheduler itself. SMTP settings must be configured for email delivery. The review-due admin queue remains available if email is unavailable.
+
 ### Student clarification and question confirmation
 
 `POST /ask` searches approved source passages before deciding whether to ask for clarification. When the excerpts support a general answer, Vera answers directly. It asks at most one targeted follow-up only when retrieved approved sources show materially different cases and a missing detail determines which one applies. If no relevant evidence is retrieved, Vera does not invent a clarification and follows the direct insufficient-evidence escalation path. A clarification response includes a reminder to add relevant context and be specific, plus a `conversation_id` and `next_step: "clarify"`. After the student replies, Vera forms a standalone question and searches without asking another clarification. If the question is still unsupported, Vera shows the reconstructed wording and asks whether that is what the student meant. `question_confirmation: "yes"` sends that wording to staff; `"no"` asks the student to restate or correct the question. That restatement is treated as a final request, searched on its own, and answered or escalated directly without another confirmation. This confirmation checks Vera's understanding; it is not permission to share a question. Responses include `next_step` (`answer`, `clarify`, `confirm_question`, or `complete`). A clarification response uses `evidence_status: "not_checked"` because no final answer assessment has been completed yet; the retrieved excerpts are used to decide whether a follow-up is useful. The optional `student_contact` is retained with the conversation and attached to a staff escalation for the later notification workflow. Because clarification assessment uses the configured LLM, set `LLM_API_KEY`, `LLM_PROVIDER` (`openai` or `anthropic`), and `LLM_MODEL` before using `/ask`.
@@ -240,6 +248,10 @@ Configuration is managed from the root `.env` file. The current variables are:
 | `EVIDENCE_CONFIDENCE_THRESHOLD` | Minimum retrieval-ranking score for a passage set to enter answer generation (default `0.55`) |
 | `ANSWER_CONFIDENCE_MEDIUM_THRESHOLD` | Minimum verified answer-support score for an answer to be returned without escalation (default `0.65`) |
 | `ANSWER_CONFIDENCE_HIGH_THRESHOLD` | Verified answer-support score labeled high (default `0.85`) |
+| `DOCUMENT_REVIEW_INTERVAL_DAYS` | Default review cycle for institutional documents (default `365`) |
+| `STAFF_ANSWER_REVIEW_INTERVAL_DAYS` | Default review cycle for approved staff answers (default `90`) |
+| `DOCUMENT_REVIEW_REMINDER_DAYS` | How many days before review due to start reminders (default `30`) |
+| `DOCUMENT_REVIEW_REMINDER_REPEAT_DAYS` | Reminder repeat interval until review (default `7`) |
 
 Provider keys can remain empty while working on the current foundation. Replace development secrets before using the project in a deployed environment.
 

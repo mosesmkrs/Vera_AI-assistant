@@ -70,6 +70,10 @@ class Document(Base):
             name="ck_documents_expiry_after_effective",
         ),
         CheckConstraint(
+            "review_interval_days IS NULL OR review_interval_days > 0",
+            name="ck_documents_review_interval_positive",
+        ),
+        CheckConstraint(
             "supersedes_id IS NULL OR supersedes_id <> id", name="ck_documents_not_self_superseding"
         ),
         CheckConstraint(
@@ -77,6 +81,7 @@ class Document(Base):
             name="ck_documents_published_have_approver",
         ),
         Index("ix_documents_status_effective_expiry", "status", "effective_date", "expiry_date"),
+        Index("ix_documents_status_review_due", "status", "review_due_date"),
         Index("ix_documents_supersedes_id", "supersedes_id"),
     )
 
@@ -89,6 +94,15 @@ class Document(Base):
     publication_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     effective_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
     expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    review_due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    review_interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_reviewed_by: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("admin_users.id", ondelete="RESTRICT"), nullable=True
+    )
+    review_reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     authored_by: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("admin_users.id", ondelete="RESTRICT"), nullable=False

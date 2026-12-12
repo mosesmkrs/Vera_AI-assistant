@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,6 +24,10 @@ class Settings(BaseSettings):
     evidence_confidence_threshold: float = 0.55
     answer_confidence_medium_threshold: float = 0.65
     answer_confidence_high_threshold: float = 0.85
+    document_review_interval_days: int = Field(default=365, gt=0, le=3650)
+    staff_answer_review_interval_days: int = Field(default=90, gt=0, le=3650)
+    document_review_reminder_days: int = Field(default=30, ge=0, le=365)
+    document_review_reminder_repeat_days: int = Field(default=7, gt=0, le=365)
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

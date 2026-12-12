@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -13,7 +13,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import (
@@ -23,6 +23,7 @@ from app.auth.security import (
     require_admin,
     verify_password,
 )
+from app.config import settings
 from app.db.models import AdminUser, Document, DocumentChunk, QuestionLog
 from app.db.session import get_db
 from app.ingestion.direct_entry import create_pending_manual_document
@@ -31,7 +32,10 @@ from app.ingestion.pipeline import (
     create_pending_uploaded_document,
     ingest_approved_document,
 )
-from app.notifications.email import EmailError, send_resolution_email
+from app.notifications.email import (
+    EmailError,
+    send_resolution_email,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 logger = logging.getLogger(__name__)
@@ -80,6 +84,8 @@ class ContentCreateRequest(BaseModel):
     publication_date: date | None = None
     effective_date: date | None = None
     expiry_date: date | None = None
+    review_due_date: date | None = None
+    review_interval_days: int | None = Field(default=None, ge=1, le=3650)
     supersedes_id: UUID | None = None
 
     @model_validator(mode="after")
@@ -96,6 +102,8 @@ class ApprovalRequest(BaseModel):
     publication_date: date | None = None
     effective_date: date | None = None
     expiry_date: date | None = None
+    review_due_date: date | None = None
+    review_interval_days: int | None = Field(default=None, ge=1, le=3650)
     supersedes_id: UUID | None = None
 
     @model_validator(mode="after")
@@ -114,6 +122,12 @@ class DocumentResponse(BaseModel):
     publication_date: date | None
     effective_date: date
     expiry_date: date | None
+    review_due_date: date | None
+    review_interval_days: int | None
+    last_reviewed_at: datetime | None
+    last_reviewed_by: UUID | None
+    review_reminder_sent_at: datetime | None
+    is_review_overdue: bool
     authored_by: UUID
     approved_by: UUID | None
     supersedes_id: UUID | None
@@ -134,6 +148,18 @@ class AnswerRequest(BaseModel):
         if not value:
             raise ValueError("field must contain non-whitespace text")
         return value
+
+
+class DocumentReviewRequest(BaseModel):
+    decision: Literal["confirm", "withdraw"]
+    review_interval_days: int | None = Field(default=None, ge=1, le=3650)
+    review_due_date: date | None = None
+
+    @model_validator(mode="after")
+    def due_date_must_be_future(self):
+        if self.review_due_date is not None and self.review_due_date <= date.today():
+            raise ValueError("review_due_date must be after today")
+        return self
 
 
 class QuestionResponse(BaseModel):
@@ -203,6 +229,8 @@ async def submit_content(
         effective_date=request.effective_date,
         publication_date=request.publication_date,
         expiry_date=request.expiry_date,
+        review_due_date=request.review_due_date,
+        review_interval_days=request.review_interval_days,
     )
     if current_admin.role != "admin":
         document.supersedes_id = request.supersedes_id
@@ -227,6 +255,8 @@ async def submit_upload(
     publication_date: date | None = None,
     effective_date: date | None = None,
     expiry_date: date | None = None,
+    review_due_date: date | None = None,
+    review_interval_days: Annotated[int | None, Query(ge=1, le=3650)] = None,
     supersedes_id: UUID | None = None,
 ) -> DocumentResponse:
     content_buffer = bytearray()
@@ -244,16 +274,17 @@ async def submit_upload(
             authored_by=current_admin.id,
             filename=filename,
             content=content,
+            effective_date=effective_date,
+            publication_date=publication_date,
+            expiry_date=expiry_date,
+            review_due_date=review_due_date,
+            review_interval_days=review_interval_days,
         )
     except UnsupportedDocumentError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    document.publication_date = publication_date
-    if effective_date is not None:
-        document.effective_date = effective_date
-    document.expiry_date = expiry_date
     document.supersedes_id = supersedes_id
     _validate_dates(document.effective_date, document.expiry_date)
     chunk_count = 0
@@ -280,6 +311,85 @@ async def pending_content(session: DatabaseSession, current_admin: CurrentAdmin)
     ]
 
 
+@router.get("/content/review-due", response_model=list[DocumentResponse])
+async def review_due_content(
+    session: DatabaseSession,
+    current_admin: CurrentAdmin,
+    within_days: Annotated[int, Query(ge=0, le=365)] = 30,
+) -> list[DocumentResponse]:
+    """List active documents due for review or due within the requested window."""
+    require_admin(current_admin)
+    due_by = date.today() + timedelta(days=within_days)
+    documents = (
+        await session.scalars(
+            select(Document)
+            .where(
+                Document.status == "active",
+                Document.review_due_date <= due_by,
+                or_(Document.expiry_date.is_(None), Document.expiry_date >= date.today()),
+            )
+            .order_by(Document.review_due_date, Document.title)
+        )
+    ).all()
+    linked = await _linked_question_ids(session, [document.id for document in documents])
+    return [
+        _document_response(document, linked_question_id=linked.get(document.id))
+        for document in documents
+    ]
+
+
+@router.post("/content/{document_id}/review", response_model=DocumentResponse)
+async def review_document(
+    document_id: UUID,
+    request: DocumentReviewRequest,
+    session: DatabaseSession,
+    current_admin: CurrentAdmin,
+) -> DocumentResponse:
+    """Confirm an active document's validity or withdraw it from retrieval."""
+    require_admin(current_admin)
+    document = await session.scalar(
+        select(Document).where(Document.id == document_id).with_for_update()
+    )
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if document.status != "active":
+        raise HTTPException(status_code=409, detail="Only active documents can be reviewed")
+    if (
+        request.decision == "confirm"
+        and document.expiry_date is not None
+        and document.expiry_date < date.today()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This document has expired; submit a current version instead of confirming it",
+        )
+
+    reviewed_at = datetime.now(UTC)
+    document.last_reviewed_at = reviewed_at
+    document.last_reviewed_by = current_admin.id
+    document.review_reminder_sent_at = None
+    if request.decision == "withdraw":
+        document.status = "withdrawn"
+    else:
+        interval_days = request.review_interval_days or document.review_interval_days
+        next_review_date = request.review_due_date or (
+            max(date.today(), document.effective_date)
+            + timedelta(days=interval_days or settings.document_review_interval_days)
+        )
+        if next_review_date < document.effective_date:
+            raise HTTPException(
+                status_code=422,
+                detail="review_due_date must be on or after effective_date",
+            )
+        document.review_interval_days = interval_days or max(
+            1, (next_review_date - date.today()).days
+        )
+        document.review_due_date = next_review_date
+    await session.commit()
+    await session.refresh(document)
+    return _document_response(document)
+
+
 @router.post("/content/{document_id}/approve", response_model=DocumentResponse)
 async def approve_content(
     document_id: UUID,
@@ -301,6 +411,10 @@ async def approve_content(
         document.effective_date = request.effective_date
     if request.expiry_date is not None:
         document.expiry_date = request.expiry_date
+    if request.review_due_date is not None:
+        document.review_due_date = request.review_due_date
+    if request.review_interval_days is not None:
+        document.review_interval_days = request.review_interval_days
     if request.supersedes_id is not None:
         await _validate_supersedes_id(session, request.supersedes_id)
         document.supersedes_id = request.supersedes_id
@@ -440,9 +554,40 @@ async def _publish_document(
 ) -> int:
     if not document.pending_content:
         raise HTTPException(status_code=422, detail="Document has no content to publish")
+    today = date.today()
+    if document.expiry_date is not None and document.expiry_date < today:
+        raise HTTPException(status_code=422, detail="Cannot publish an already expired document")
+    staff_answer = await session.scalar(
+        select(QuestionLog.id)
+        .where(QuestionLog.answer_document_id == document.id)
+        .limit(1)
+    )
+    if document.review_interval_days is None:
+        document.review_interval_days = (
+            settings.staff_answer_review_interval_days
+            if staff_answer is not None
+            else settings.document_review_interval_days
+        )
+    if document.review_due_date is None:
+        document.review_due_date = max(today, document.effective_date) + timedelta(
+            days=document.review_interval_days
+        )
+    elif document.review_due_date <= today:
+        raise HTTPException(
+            status_code=422,
+            detail="review_due_date must be after today when publishing content",
+        )
+    if document.review_due_date < document.effective_date:
+        raise HTTPException(
+            status_code=422,
+            detail="review_due_date must be on or after effective_date",
+        )
     document.status = "active"
     document.approved_by = approving_admin.id
     document.approved_at = datetime.now(UTC)
+    document.last_reviewed_at = document.approved_at
+    document.last_reviewed_by = approving_admin.id
+    document.review_reminder_sent_at = None
     if supersedes_id is not None:
         if supersedes_id == document.id:
             raise HTTPException(status_code=422, detail="A document cannot supersede itself")
@@ -592,6 +737,14 @@ def _document_response(
         publication_date=document.publication_date,
         effective_date=document.effective_date,
         expiry_date=document.expiry_date,
+        review_due_date=document.review_due_date,
+        review_interval_days=document.review_interval_days,
+        last_reviewed_at=document.last_reviewed_at,
+        last_reviewed_by=document.last_reviewed_by,
+        review_reminder_sent_at=document.review_reminder_sent_at,
+        is_review_overdue=(
+            document.review_due_date is not None and document.review_due_date < date.today()
+        ),
         authored_by=document.authored_by,
         approved_by=document.approved_by,
         supersedes_id=document.supersedes_id,

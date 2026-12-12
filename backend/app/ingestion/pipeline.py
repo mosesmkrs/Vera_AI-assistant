@@ -24,6 +24,8 @@ async def create_pending_uploaded_document(
     publication_date: date | None = None,
     effective_date: date | None = None,
     expiry_date: date | None = None,
+    review_due_date: date | None = None,
+    review_interval_days: int | None = None,
 ) -> Document:
     """Parse an upload and retain its extracted text for approval review."""
     extracted_text = parse_uploaded_file(filename, content)
@@ -37,6 +39,8 @@ async def create_pending_uploaded_document(
         publication_date=publication_date,
         effective_date=effective_date or extract_effective_date(extracted_text) or date.today(),
         expiry_date=expiry_date,
+        review_due_date=review_due_date,
+        review_interval_days=review_interval_days,
         status="pending",
     )
     session.add(document)

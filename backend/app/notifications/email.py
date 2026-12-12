@@ -62,6 +62,60 @@ async def send_resolution_email(recipient: str, question: str, answer: str) -> N
         raise EmailError(f"SMTP request failed ({type(exc).__name__})") from exc
 
 
+async def send_document_review_reminder_email(
+    recipient: str,
+    title: str,
+    review_due_date: str,
+) -> None:
+    if not settings.email_smtp_username or not settings.email_smtp_password or not settings.email_from:
+        raise EmailError(
+            "EMAIL_SMTP_USERNAME, EMAIL_SMTP_PASSWORD, and EMAIL_FROM must be configured"
+        )
+
+    safe_title = escape(title)
+    message = EmailMessage()
+    message["From"] = formataddr((settings.email_from_name, settings.email_from))
+    message["To"] = recipient
+    message["Reply-To"] = settings.email_reply_to or settings.email_from
+    message["Subject"] = f"Vera content review due: {title}"
+    message.set_content(
+        "VERA | CONTENT FRESHNESS REMINDER\n\n"
+        f"Please review this approved source: {title}\n"
+        f"Review due date: {review_due_date}\n\n"
+        "Confirm that the information is still valid, update it through the admin workflow, "
+        "or withdraw it if it is no longer authoritative."
+    )
+    message.add_alternative(
+        "<!doctype html><html lang='en'><body style='font-family:Arial,sans-serif;color:#17243b;'>"
+        "<div style='max-width:600px;margin:24px auto;border:1px solid #e1e8ef;border-radius:12px;overflow:hidden;'>"
+        "<header style='background:#12304a;color:white;padding:22px 28px;font-weight:bold;letter-spacing:2px;'>VERA</header>"
+        "<main style='padding:28px;'>"
+        "<p style='color:#087f75;font-size:12px;font-weight:bold;letter-spacing:1px;'>CONTENT REVIEW</p>"
+        "<h1 style='font-size:22px;'>An approved source is due for review</h1>"
+        f"<p><strong>{safe_title}</strong></p>"
+        f"<p>Review due date: <strong>{escape(review_due_date)}</strong></p>"
+        "<p>Please confirm that the information is still valid, update it through Vera's admin workflow, "
+        "or withdraw it if it is no longer authoritative.</p></main></div></body></html>",
+        subtype="html",
+    )
+    try:
+        await asyncio.to_thread(
+            _send_smtp_message,
+            message,
+            settings.email_smtp_host,
+            settings.email_smtp_port,
+            settings.email_smtp_username,
+            settings.email_smtp_password,
+            settings.email_smtp_use_ssl,
+        )
+    except smtplib.SMTPResponseException as exc:
+        logger.warning("SMTP server rejected a review reminder with code %s", exc.smtp_code)
+        raise EmailError(f"SMTP server rejected the reminder (code {exc.smtp_code})") from exc
+    except (smtplib.SMTPException, OSError, TimeoutError) as exc:
+        logger.warning("Review reminder SMTP request failed (%s)", type(exc).__name__)
+        raise EmailError(f"SMTP request failed ({type(exc).__name__})") from exc
+
+
 def _render_branded_html(question: str, answer: str) -> str:
     safe_question = escape(question).replace("\n", "<br>")
     safe_answer = escape(answer).replace("\n", "<br>")

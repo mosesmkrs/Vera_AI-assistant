@@ -77,6 +77,8 @@ async def validate_evidence(
             continue
         if document.expiry_date is not None and document.expiry_date < as_of:
             continue
+        if document.review_due_date is None or document.review_due_date < as_of:
+            continue
 
         documents[document.id] = document
         valid.append(

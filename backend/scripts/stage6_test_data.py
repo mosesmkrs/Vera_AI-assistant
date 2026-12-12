@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import delete, func, or_, select
@@ -55,6 +55,8 @@ async def seed() -> None:
                     source_type="manual",
                     pending_content=TEST_CONTENT,
                     effective_date=date.today(),
+                    review_due_date=date.today() + timedelta(days=365),
+                    review_interval_days=365,
                     status="active",
                     authored_by=admin.id,
                     approved_by=admin.id,
@@ -68,10 +70,15 @@ async def seed() -> None:
                 document.pending_content = TEST_CONTENT
                 document.effective_date = date.today()
                 document.expiry_date = None
+                document.review_due_date = date.today() + timedelta(days=365)
+                document.review_interval_days = 365
                 document.status = "active"
                 document.authored_by = admin.id
                 document.approved_by = admin.id
                 document.approved_at = datetime.now(UTC)
+                document.last_reviewed_at = document.approved_at
+                document.last_reviewed_by = admin.id
+                document.review_reminder_sent_at = None
 
             chunks = await ingest_approved_document(session, document.id)
             await session.commit()

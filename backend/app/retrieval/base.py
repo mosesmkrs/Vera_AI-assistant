@@ -31,6 +31,7 @@ def current_document_filters():
         Document.status == "active",
         Document.effective_date <= today,
         or_(Document.expiry_date.is_(None), Document.expiry_date >= today),
+        Document.review_due_date >= today,
     )
 
 
