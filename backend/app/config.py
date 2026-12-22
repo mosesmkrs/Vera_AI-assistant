@@ -18,6 +18,14 @@ class Settings(BaseSettings):
     email_from: str = ""
     email_reply_to: str = ""
     jwt_secret: str = "development-only-change-me"
+    clerk_secret_key: str = ""
+    clerk_jwks_url: str = ""
+    clerk_issuer: str = ""
+    clerk_jwt_audience: str = ""
+    initial_admin_email: str = ""
+    initial_admin_name: str = "Vera Administrator"
+    frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    frontend_base_url: str = "http://localhost:5173"
     embedding_model_name: str = "intfloat/multilingual-e5-base"
     chunk_size_tokens: int = 400
     chunk_overlap_tokens: int = 50
