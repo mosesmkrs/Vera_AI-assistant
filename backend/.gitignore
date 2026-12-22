@@ -4,12 +4,12 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+pytest-cache-files-*/
 .ruff_cache/
 .coverage
 htmlcov/
 dist/
 build/
 *.egg-info/
-.next/
 node_modules/
-
+.vscode/

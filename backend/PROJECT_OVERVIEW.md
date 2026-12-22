@@ -19,7 +19,7 @@ Document status and replacement history are part of the design. A newer document
 
 ## Project status
 
-Development is proceeding in stages. **Stages 1–7 are implemented at the backend-module/API level.** The repository provides the backend scaffold, PostgreSQL/pgvector setup, SQLAlchemy models and migrations, an approval-gated ingestion module, three retrieval strategies, evidence validation, grounded student answers with abstention, and JWT-protected admin workflows for content review and escalated questions. The frontend and evaluation harness remain future stages.
+Development is proceeding in stages. **Stages 1–8 are implemented.** Vera includes the backend scaffold, PostgreSQL/pgvector setup, SQLAlchemy models and migrations, approval-gated ingestion, retrieval, evidence validation, grounded answers with abstention, staff workflows, and the React frontend. A dedicated evaluation harness remains future work.
 
 ## Current architecture
 
@@ -144,88 +144,17 @@ python backend/scripts/retrieval_smoke_test.py `
 
 Review whether the expected source appears near the top and whether its passage actually supports the question. First use several questions whose answers you can verify in the source documents. A successful search result alone does not establish that an answer is correct; answer validation is a later stage.
 
-The student and admin workflows are available through the API; no frontend has been built yet.
+The student and staff workflows are available through the API and the React client in `../Frontend/`.
 
 Generated answers pass a second grounding check that compares each answer claim with its cited excerpts and checks whether the question was fully answered. Unsupported or incomplete answers are withheld and escalated. The API `confidence_score` is the verifier's support estimate; retrieval ranking remains an internal retrieval signal. The initial score is an estimate, not a statistically calibrated probability. `ANSWER_CONFIDENCE_MEDIUM_THRESHOLD` and `ANSWER_CONFIDENCE_HIGH_THRESHOLD` control its labels.
 
-## Getting started (Windows PowerShell)
+## Local development
 
-### Requirements
-
-- Python 3.12
-- Docker Desktop with Docker Compose
-
-### Configure the project
-
-From the repository root, create your local environment file and Python virtual environment:
-
-```powershell
-Copy-Item .env.example .env
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements.txt
-```
-
-Edit `.env` to configure database credentials and any provider keys. The file is ignored by Git; keep real secrets there and do not commit it. `.env.example` documents the required variables.
-
-### Start the database and apply migrations
-
-```powershell
-docker compose up -d db
-alembic -c backend/alembic.ini upgrade head
-```
-
-PostgreSQL is exposed on host port **5433**. The API container reaches it on the Compose network at port **5432**. The `.env` file contains separate database URLs for those two network contexts.
-
-### Run the API
-
-To start the complete Compose stack, including the API:
-
-```powershell
-docker compose up -d --build
-docker compose exec api alembic upgrade head
-```
-
-The API is available at `http://localhost:8000`. The current health endpoint is `http://localhost:8000/health`; interactive API documentation is at `http://localhost:8000/docs`.
-
-To stop the services while retaining the database volume:
-
-```powershell
-docker compose down
-```
-
-## Development checks
-
-With the virtual environment active and the database running:
-
-```powershell
-python -m pytest backend/tests/test_ingestion.py -q
-python -m pytest backend/tests/test_retrieval.py -q
-python -m pytest backend/tests/test_validation.py -q
-python -m pytest backend/tests/test_pipeline.py -q
-python -m pytest -q
-ruff check backend/app backend/tests
-```
-
-The ingestion tests exercise PDF and plain-text extraction, overlapping chunks,
-pending document intake, approval gating, embedding persistence, and cleanup of
-pending text. They use a deterministic test tokenizer and embedding function,
-so they do not download model weights. The PostgreSQL-backed test creates and
-removes an isolated schema in the configured test database.
-
-Run the retrieval tests with `python -m pytest backend/tests/test_retrieval.py -q`.
-They use a temporary schema and supplied query vectors, so they do not download
-the embedding model. The real-model smoke test is separate, as shown above.
-
-Check the current database migration revision with:
-
-```powershell
-alembic -c backend/alembic.ini current
-```
+Vera now has two independent projects. Use [WORKSPACE.md](WORKSPACE.md) for the current local stack commands and environment setup. Use [README.md](README.md) for backend-only setup, and `../Frontend/README.md` for frontend-only setup. Backend settings are in `backend/.env` in this workspace layout; frontend settings are in `../Frontend/.env.local`.
 
 ## Configuration
 
-Configuration is managed from the root `.env` file. The current variables are:
+Backend configuration is managed in `backend/.env` from `.env.example`. Frontend configuration is managed separately in `../Frontend/.env.local`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -243,6 +172,9 @@ Configuration is managed from the root `.env` file. The current variables are:
 | `EMAIL_FROM` | Sender address, normally the same Gmail address as `EMAIL_SMTP_USERNAME` |
 | `EMAIL_REPLY_TO` | Address that receives replies; set it to the dedicated no-reply sender for one-way notifications |
 | `JWT_SECRET` | Secret reserved for authentication/session features |
+| `CLERK_SECRET_KEY`, `CLERK_JWKS_URL`, `CLERK_ISSUER`, `CLERK_JWT_AUDIENCE` | Clerk staff authentication and API token verification |
+| `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_NAME` | Initial staff administrator to provision for Clerk sign-in |
+| `FRONTEND_ORIGINS`, `FRONTEND_BASE_URL` | Allowed frontend origins and frontend links used by the API |
 | `EMBEDDING_MODEL_NAME` | Sentence-transformer model used for document embeddings |
 | `CHUNK_SIZE_TOKENS`, `CHUNK_OVERLAP_TOKENS` | Chunk sizing for ingestion |
 | `EVIDENCE_CONFIDENCE_THRESHOLD` | Minimum retrieval-ranking score for a passage set to enter answer generation (default `0.55`) |
@@ -258,17 +190,9 @@ Provider keys can remain empty while working on the current foundation. Replace 
 ## Repository layout
 
 ```text
-backend/
-  app/
-    db/              SQLAlchemy models, async session, and Alembic migrations
-    ingestion/       File parsing, direct intake, chunking, and embedding pipeline
-    main.py          FastAPI application and health endpoint
-    config.py        Application settings loaded from .env/environment
-  tests/             Backend tests
-  requirements.txt   Python dependencies
-docker-compose.yml   Local PostgreSQL and API services
-.env.example        Configuration template
-pytest.ini           pytest configuration
+Vera/
+  Frontend/  React/Vite student and staff interface
+  backend/   FastAPI service, database, migrations, and local workspace configuration
 ```
 
 ## Design principles
