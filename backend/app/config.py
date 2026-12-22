@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,19 @@ class Settings(BaseSettings):
     staff_answer_review_interval_days: int = Field(default=90, gt=0, le=3650)
     document_review_reminder_days: int = Field(default=30, ge=0, le=365)
     document_review_reminder_repeat_days: int = Field(default=7, gt=0, le=365)
+
+    @model_validator(mode="after")
+    def validate_clerk_settings(self):
+        clerk_values_set = bool(
+            self.clerk_secret_key or self.clerk_issuer or self.clerk_jwks_url
+        )
+        if clerk_values_set and not all(
+            (self.clerk_secret_key, self.clerk_issuer, self.clerk_jwks_url)
+        ):
+            raise ValueError(
+                "CLERK_SECRET_KEY, CLERK_ISSUER, and CLERK_JWKS_URL must be set together"
+            )
+        return self
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

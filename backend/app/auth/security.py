@@ -11,6 +11,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.clerk import clerk_is_enabled, get_clerk_admin
 from app.config import settings
 from app.db.models import AdminUser
 from app.db.session import get_db
@@ -87,8 +88,11 @@ async def get_current_admin(
             detail="Bearer token required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    user_id = decode_access_token(credentials.credentials)
-    user = await session.get(AdminUser, user_id)
+    if clerk_is_enabled():
+        user = await get_clerk_admin(credentials.credentials, session)
+    else:
+        user_id = decode_access_token(credentials.credentials)
+        user = await session.get(AdminUser, user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid or expired access token")
     return user

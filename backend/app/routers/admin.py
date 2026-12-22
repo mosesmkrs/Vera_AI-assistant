@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.clerk import clerk_is_enabled, send_clerk_invitation
 from app.auth.security import (
     create_access_token,
     get_current_admin,
@@ -59,7 +60,7 @@ class TokenResponse(BaseModel):
 class UserCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     email: EmailContact
-    password: str = Field(min_length=12, max_length=256)
+    password: str | None = Field(default=None, min_length=12, max_length=256)
 
     @field_validator("name")
     @classmethod
@@ -181,6 +182,11 @@ class AnswerSubmissionResponse(BaseModel):
 
 @router.post("/auth/login", response_model=TokenResponse)
 async def login(request: LoginRequest, session: DatabaseSession) -> TokenResponse:
+    if clerk_is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Staff sign-in is handled by Clerk",
+        )
     normalized_email = str(request.email).casefold()
     user = await session.scalar(select(AdminUser).where(AdminUser.email == normalized_email))
     if user is None or user.role not in ("admin", "assistant"):
@@ -188,6 +194,16 @@ async def login(request: LoginRequest, session: DatabaseSession) -> TokenRespons
     if not verify_password(request.password, user.password_hash):
         raise _invalid_credentials()
     return TokenResponse(access_token=create_access_token(user.id))
+
+
+@router.get("/auth/me", response_model=UserResponse)
+async def current_user(current_admin: CurrentAdmin) -> UserResponse:
+    return UserResponse(
+        id=current_admin.id,
+        name=current_admin.name,
+        email=current_admin.email,
+        role=current_admin.role,
+    )
 
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -201,10 +217,20 @@ async def create_assistant(
     existing = await session.scalar(select(AdminUser).where(AdminUser.email == email))
     if existing is not None:
         raise HTTPException(status_code=409, detail="An account with that email already exists")
+    if clerk_is_enabled():
+        await send_clerk_invitation(email, settings.frontend_base_url)
+        password_hash = None
+    else:
+        if request.password is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A password is required when Clerk is not configured",
+            )
+        password_hash = hash_password(request.password)
     user = AdminUser(
         name=request.name,
         email=email,
-        password_hash=hash_password(request.password),
+        password_hash=password_hash,
         role="assistant",
     )
     session.add(user)

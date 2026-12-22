@@ -43,6 +43,10 @@ DATABASE_URL_DOCKER=postgresql+asyncpg://vera:REPLACE_WITH_RANDOM_HEX_PASSWORD@d
 JWT_SECRET=REPLACE_WITH_A_LONG_RANDOM_SECRET
 DOMAIN=vera.your-domain.example
 VITE_CLERK_PUBLISHABLE_KEY=pk_live_REPLACE_ME
+CLERK_SECRET_KEY=sk_live_REPLACE_ME
+CLERK_ISSUER=https://your-instance.clerk.accounts.dev
+CLERK_JWKS_URL=https://your-instance.clerk.accounts.dev/.well-known/jwks.json
+CLERK_JWT_AUDIENCE=
 LLM_API_KEY=REPLACE_ME
 INITIAL_ADMIN_EMAIL=your-verified-clerk-email@example.com
 INITIAL_ADMIN_NAME=Vera Administrator
@@ -52,8 +56,11 @@ FRONTEND_ORIGINS=https://vera.your-domain.example
 
 Generate random hex strings on the VPS with `openssl rand -hex 32`. Use the same
 database password in `POSTGRES_PASSWORD`, `DATABASE_URL`, and
-`DATABASE_URL_DOCKER`; hex avoids URL escaping issues. Fill in the Clerk and
-SMTP settings if those features are enabled. Keep `backend/.env` private and
+`DATABASE_URL_DOCKER`; hex avoids URL escaping issues. Set the Clerk issuer and
+JWKS URL to the same production Clerk instance as the publishable and secret
+keys. `CLERK_JWT_AUDIENCE` can stay empty unless you configured an audience for
+your session tokens. Fill in SMTP settings if email notifications are enabled.
+Keep `backend/.env` private and
 never commit it.
 
 ## 4. Build and start the database
