@@ -342,6 +342,12 @@ a {
   white-space:pre-wrap;
   overflow-wrap:anywhere
 }
+.message-bubble strong {
+  font-weight:750
+}
+.message-bubble em {
+  font-style:italic
+}
 .student .message-bubble {
   background:#245d47;
   color:#fff;

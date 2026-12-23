@@ -186,7 +186,9 @@ function StudentChat() {
         <div className="chat-messages" aria-live="polite">
           {messages.map((message, index) => <div className={`message-row ${message.role}`} key={`${index}-${message.text.slice(0, 15)}`}>
             {message.role === "vera" && <div className="mini-avatar">v</div>}
-            <div className="message-content"><div className="message-bubble">{message.text}</div>
+            <div className="message-content"><div className="message-bubble">
+              {message.role === "vera" ? <InlineMarkdown text={message.text} /> : message.text}
+            </div>
               {message.citations?.map((citation) => <div className="citation-card" key={`${citation.source_id}-${citation.title}`}><div><b>{citation.source_id}</b><strong>{citation.title}</strong></div><p>{citation.excerpt}</p><small>{citation.authority_office} · Effective {citation.effective_date}</small></div>)}
             </div>
           </div>)}
@@ -201,6 +203,30 @@ function StudentChat() {
       <div className="student-note"><span>ⓘ</span> Vera uses approved university sources. If it can’t verify an answer, it will route the question to staff.</div>
     </main>
   );
+}
+
+function InlineMarkdown({ text }: { text: string }) {
+  const pattern = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*|_[^_\n]+_)/g;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+
+  for (const match of text.matchAll(pattern)) {
+    const token = match[0];
+    const index = match.index ?? 0;
+    if (index > cursor) parts.push(text.slice(cursor, index));
+
+    const isBold = token.startsWith("**") || token.startsWith("__");
+    const content = token.slice(isBold ? 2 : 1, isBold ? -2 : -1);
+    parts.push(
+      isBold
+        ? <strong key={`${index}-bold`}>{content}</strong>
+        : <em key={`${index}-italic`}>{content}</em>,
+    );
+    cursor = index + token.length;
+  }
+
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return <>{parts}</>;
 }
 
 type StaffWorkspaceProps = { staff: StaffUser; getToken: () => Promise<string | null> };
